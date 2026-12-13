@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import http.client
 import io
 import json
 import os
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -26,22 +30,58 @@ META_JSON = DATA_DIR / "meta.json"
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
+DEFAULT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/csv,application/json,text/plain,*/*",
+    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+}
 
-def fetch_url(url: str, timeout: int = 30) -> bytes:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "JianBaoSearch-Updater/1.0 (+https://github.com/ipaipa10108-creator/JianBaoSearch)"
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+
+def build_opener() -> urllib.request.OpenerDirector:
+    proxy_url = os.environ.get("NHI_PROXY_URL", "").strip()
+    if proxy_url:
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+        )
+    return urllib.request.build_opener()
+
+
+def fetch_url(
+    url: str,
+    timeout: int = 30,
+    retries: int = 3,
+    backoff: float = 3.0,
+) -> bytes:
+    opener = build_opener()
+    last_exc: Exception | None = None
+    for attempt in range(1, retries + 1):
+        req = urllib.request.Request(url, headers=DEFAULT_HEADERS)
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                return resp.read()
+        except (
+            http.client.RemoteDisconnected,
+            http.client.HTTPException,
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+        ) as exc:
+            last_exc = exc
+            if attempt < retries:
+                wait_sec = backoff * (2 ** (attempt - 1))
+                print(
+                    f"[warn] Attempt {attempt}/{retries} failed for {url}: {exc}. Retrying in {wait_sec:.1f}s...",
+                    file=sys.stderr,
+                )
+                time.sleep(wait_sec)
+    assert last_exc is not None
+    raise last_exc
 
 
 def get_dataset_info() -> tuple[str, str]:
     """Return (download_url, modified_date_str) from data.gov.tw API."""
     try:
-        raw = fetch_url(DATASET_API_URL, timeout=20)
+        raw = fetch_url(DATASET_API_URL, timeout=20, retries=3, backoff=2.0)
         payload = json.loads(raw.decode("utf-8"))
         result = payload.get("result", {})
         modified_date = result.get("modifiedDate", "")
@@ -68,6 +108,17 @@ def parse_points(value: str) -> int | float | str:
         return cleaned
 
 
+def load_previous_meta(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def load_previous_items(path: Path) -> dict[str, dict]:
     if not path.exists():
         return {}
@@ -90,8 +141,36 @@ def main() -> int:
         source_url = FALLBACK_CSV_URL
     else:
         source_url, modified_date = get_dataset_info()
-        print(f"Fetching CSV from: {source_url}")
-        csv_bytes = fetch_url(source_url, timeout=60)
+        prev_meta = load_previous_meta(META_JSON)
+        force_update = os.environ.get("NHI_FORCE_UPDATE") == "1"
+        if (
+            not force_update
+            and modified_date
+            and OUTPUT_JSON.exists()
+            and prev_meta.get("sourceModifiedDate") == modified_date
+        ):
+            print(f"Dataset unchanged (sourceModifiedDate: {modified_date}). Skipping download.")
+            return 0
+
+        relay_url = os.environ.get("NHI_RELAY_URL", "").strip()
+        fetch_target = (
+            f"{relay_url}?url={urllib.parse.quote(source_url, safe='')}"
+            if relay_url
+            else source_url
+        )
+        print(f"Fetching CSV from: {source_url}" + (" (via relay)" if relay_url else ""))
+        try:
+            csv_bytes = fetch_url(fetch_target, timeout=60, retries=3, backoff=3.0)
+        except Exception as exc:
+            msg = (
+                f"Failed to fetch NHI CSV from {source_url} after retries: {exc}. "
+                "info.nhi.gov.tw may be blocking non-Taiwan/cloud IPs."
+            )
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print(f"::warning::{msg}")
+            else:
+                print(f"[error] {msg}", file=sys.stderr)
+            return 1
 
     csv_hash = hashlib.sha256(csv_bytes).hexdigest()
     text = csv_bytes.decode("utf-8-sig")

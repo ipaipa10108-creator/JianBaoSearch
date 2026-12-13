@@ -22,9 +22,15 @@ jobs:
           python-version: '3.11'
 
       - name: Fetch latest NHI fee schedule
+        id: fetch
+        continue-on-error: ${{ github.event_name == 'schedule' }}
+        env:
+          NHI_PROXY_URL: ${{ secrets.NHI_PROXY_URL }}
+          NHI_RELAY_URL: ${{ secrets.NHI_RELAY_URL }}
         run: python3 scripts/update_data.py
 
       - name: Commit and push if changed
+        if: steps.fetch.outcome == 'success'
         run: |
           if git diff --quiet data/fee-schedule.json; then
             echo "No changes in fee-schedule.json"
