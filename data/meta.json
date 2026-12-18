@@ -4,13 +4,13 @@
   "sourceName": "衛生福利部中央健康保險署－醫療服務給付項目及支付標準",
   "sourceUrl": "https://data.gov.tw/dataset/174450",
   "downloadUrl": "https://info.nhi.gov.tw/api/iode0000s01/Dataset?rId=A21030000I-D20021-001",
-  "sourceModifiedDate": "2026-12-13 07:06:01",
-  "updatedAt": "2026-12-14 01:03:58 UTC+08:00",
-  "totalCount": 6200,
-  "sha256": "d0593eae0a809458eb9a906a1eac152c15284c9f145b264b9dcde48d9d88cde3",
+  "sourceModifiedDate": "2026-12-18 07:06:02",
+  "updatedAt": "2026-12-18 14:24:51 UTC+08:00",
+  "totalCount": 6319,
+  "sha256": "fc4b15cee30c6ef7fd561e65be8769fe3bfc2c36c88cd05650fe7f4f8aebe86e",
   "diff": {
-    "added": 4,
+    "added": 0,
     "removed": 0,
-    "pointsChanged": 0
+    "pointsChanged": 92
   }
 }
